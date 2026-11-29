@@ -192,11 +192,26 @@ function iconRef(library, name) {
   return ICON_SHORT_CODES.has(library) ? `${library}-${name}` : `${library}:${name}`
 }
 
+// ⛔ A stored picture's identity (`assetId`/`assetExt`, and a poster's and a preview's pair) is not
+// printed. It belongs to the address it stood beside, which an author may change, so content-reader
+// never reads it from text, and whoever turns stored content into text keeps it beside the text: a
+// project's asset map (@uniweb/build's `uwx/asset-map.js`), or @uniweb/agent's `/section`, by the
+// address.
+const IDENTITY = ['assetId', 'assetExt', 'posterAssetId', 'posterAssetExt', 'previewAssetId', 'previewAssetExt']
+
+/** An image node's attributes, as they are printed: its identity left out. */
+function printable(attrs) {
+  const out = { ...(attrs || {}) }
+  for (const key of IDENTITY) delete out[key]
+  return out
+}
+
 /**
  * Serialize an inline image node (icon within a paragraph).
  */
 function serializeInlineImage(node) {
-  const { src, alt, caption, role, library, name, ...rest } = node.attrs || {}
+  const attrs = printable(node.attrs)
+  const { src, alt, caption, role, library, name, ...rest } = attrs
 
   // Icon with library+name → dash for a short code, colon otherwise
   if (library && name) {
@@ -206,8 +221,8 @@ function serializeInlineImage(node) {
     delete extraAttrs.size
     delete extraAttrs.color
     // Add back size and color if they exist
-    if (node.attrs.size) extraAttrs.size = node.attrs.size
-    if (node.attrs.color) extraAttrs.color = node.attrs.color
+    if (attrs.size) extraAttrs.size = attrs.size
+    if (attrs.color) extraAttrs.color = attrs.color
     const attrStr = serializeAttributes(extraAttrs)
     const altPart = alt || ''
     return `![${altPart}](${iconSrc})${attrStr}`
@@ -229,7 +244,7 @@ function serializeInlineImage(node) {
  * Serialize a block-level image node.
  */
 export function serializeBlockImage(node) {
-  const { src, alt, caption, role, library, name, ...rest } = node.attrs || {}
+  const { src, alt, caption, role, library, name, ...rest } = printable(node.attrs)
 
   // Icon with library+name → dash for a short code, colon otherwise
   if (library && name) {
