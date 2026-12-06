@@ -9,11 +9,11 @@
  * span holding `<name>` re-serialized as `&lt;name&gt;`, which reparses to
  * the same document forever after.
  *
- * That matters beyond tidiness. `content-writer` is what the editor uses to
- * sync ProseMirror back to markdown files, so anything this test tolerates is
- * something the editor will eventually write into a developer's repository.
- * The app lane has no source file to diff against, so this is the only place
- * the codec can be checked at all.
+ * That matters beyond tidiness. `content-writer` is what a pull uses to write
+ * the app's edits back into markdown files (the app saves the document and
+ * writes no markdown), so anything this test tolerates is something a pull will
+ * eventually write into a developer's repository. The app has no source file to
+ * diff against, so this is the only place the codec can be checked at all.
  *
  * Known defects are an explicit allowlist below. They assert the *current*
  * wrong output, so fixing one fails this test and forces the entry to be
