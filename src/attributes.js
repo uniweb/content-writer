@@ -34,16 +34,32 @@ export function serializeAttributes(attrs, skipKeys = []) {
       // Boolean attribute
       parts.push(key)
     } else {
-      // Key=value pair
-      const strValue = String(value)
-      if (strValue.includes(' ')) {
-        parts.push(`${key}="${strValue}"`)
-      } else {
-        parts.push(`${key}=${strValue}`)
-      }
+      const text = String(value)
+      parts.push(`${key}=${BARE.test(text) ? text : quoted(text)}`)
     }
   }
 
   if (parts.length === 0) return ''
   return `{${parts.join(' ')}}`
+}
+
+/**
+ * A value the reader reads back whole without quotes: its unquoted value ends at
+ * a space, a comma or a `}`, and one that opens with a quote is read as quoted.
+ * ⛔ Until 2026-12-06 only a space made a value quoted, so `{series="a,b,c"}`
+ * was written `{series=a,b,c}` and read back as `series=a` and two flags.
+ */
+const BARE = /^(?!["'])[^\s,}]+$/
+
+/**
+ * A value in the quotes the reader reads it back from: double quotes, or single
+ * where it holds a double quote and no single one. The reader has no escape, so
+ * a value holding both kinds can't be written whole.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function quoted(text) {
+  const quote = text.includes('"') && !text.includes("'") ? "'" : '"'
+  return `${quote}${text}${quote}`
 }
