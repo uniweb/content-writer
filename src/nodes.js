@@ -6,7 +6,7 @@
 
 import yaml from 'js-yaml'
 import { serializeInlineContent, serializeBlockImage, serializeInsetRef, escapePlainText } from './marks.js'
-import { serializeAttributes } from './attributes.js'
+import { serializeAttributes, quoted } from './attributes.js'
 
 // inset_ref serialization is shared with the inline path; it lives in
 // marks.js (alongside the other inline-attribute serializers) and is
@@ -64,15 +64,47 @@ export function serializeImage(node) {
 
 /**
  * Serialize a code block node.
+ *
+ * Its title, file name and lines to highlight go after the language in the
+ * attribute block the reader reads (` ```js {title="src/app.js" highlight="2,4-6"} `),
+ * each quoted. The reader also reads them as other tools write them
+ * (` ```js title="src/app.js" {2,4-6} `); a block the writer leaves alone keeps
+ * the author's spelling, since a pull writes only the blocks an edit changed.
+ *
+ * A backtick fence's info string can't hold a backtick (CommonMark), so a title
+ * holding one goes on a tilde fence. A value holding both kinds of quote mark has
+ * no spelling the reader takes whole: it is written in double quotes, and the
+ * reader names what it leaves of it.
+ *
  * @param {Object} node - Code block node with attrs.language and content
  * @returns {string} Fenced code block
  */
 export function serializeCodeBlock(node) {
   const lang = node.attrs?.language || ''
   const tag = node.attrs?.tag ? `:${node.attrs.tag}` : ''
+  const meta = codeBlockAttributes(node.attrs)
+  const info = `${lang}${tag}${meta ? `${lang || tag ? ' ' : ''}${meta}` : ''}`
   const text = node.content?.[0]?.text || ''
-  const fence = '`'.repeat(fenceWidthFor(text))
-  return `${fence}${lang}${tag}\n${text}\n${fence}`
+  const fence = info.includes('`') ? '~'.repeat(fenceWidthFor(text, '~')) : '`'.repeat(fenceWidthFor(text))
+  return `${fence}${info}\n${text}\n${fence}`
+}
+
+/** What a code block reads after its language, in the order written. */
+const CODE_BLOCK_ATTRIBUTES = ['title', 'filename', 'highlight']
+
+/**
+ * A code block's title, file name and lines to highlight as an attribute block,
+ * or '' when it has none. An info string is one line, so a line break in a
+ * value is written as a space.
+ */
+function codeBlockAttributes(attrs) {
+  const parts = []
+  for (const key of CODE_BLOCK_ATTRIBUTES) {
+    const value = attrs?.[key]
+    if (value === null || value === undefined || value === '') continue
+    parts.push(`${key}=${quoted(String(value).replace(/\s*[\r\n]+\s*/g, ' '))}`)
+  }
+  return parts.length ? `{${parts.join(' ')}}` : ''
 }
 
 /**
@@ -84,10 +116,11 @@ export function serializeCodeBlock(node) {
  * truncated those blocks and spilled their remainder into the page as prose.
  *
  * @param {string} text - The code block's content
+ * @param {string} [mark='`'] - The fence's character, a backtick or a tilde
  * @returns {number} Fence length, never fewer than three
  */
-function fenceWidthFor(text) {
-  const runs = String(text).match(/`+/g) || []
+function fenceWidthFor(text, mark = '`') {
+  const runs = String(text).match(mark === '~' ? /~+/g : /`+/g) || []
   const longest = runs.reduce((max, run) => Math.max(max, run.length), 0)
   return Math.max(3, longest + 1)
 }
