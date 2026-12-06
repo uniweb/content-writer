@@ -65,11 +65,13 @@ export function serializeImage(node) {
 /**
  * Serialize a code block node.
  *
- * Its title, file name and lines to highlight go after the language in the
- * attribute block the reader reads (` ```js {title="src/app.js" highlight="2,4-6"} `),
- * each quoted. The reader also reads them as other tools write them
- * (` ```js title="src/app.js" {2,4-6} `); a block the writer leaves alone keeps
- * the author's spelling, since a pull writes only the blocks an edit changed.
+ * Its title, file name and lines to highlight follow the language, each a name
+ * and its value in quotes: ` ```js title="src/app.js" highlight="2,4-6" `. A
+ * block with no language starts with them, after a space (` ``` title="Output" `),
+ * since the reader takes a first word holding `=` for no language. This is the
+ * one spelling written; the reader also reads the ones other tools write
+ * (` ```js title="src/app.js" {2,4-6} `), and a pull keeps an author's own for
+ * every block the app left alone, since it writes only the blocks an edit changed.
  *
  * A backtick fence's info string can't hold a backtick (CommonMark), so a title
  * holding one goes on a tilde fence. A value holding both kinds of quote mark has
@@ -83,7 +85,7 @@ export function serializeCodeBlock(node) {
   const lang = node.attrs?.language || ''
   const tag = node.attrs?.tag ? `:${node.attrs.tag}` : ''
   const meta = codeBlockAttributes(node.attrs)
-  const info = `${lang}${tag}${meta ? `${lang || tag ? ' ' : ''}${meta}` : ''}`
+  const info = meta ? `${lang}${tag} ${meta}` : `${lang}${tag}`
   const text = node.content?.[0]?.text || ''
   const fence = info.includes('`') ? '~'.repeat(fenceWidthFor(text, '~')) : '`'.repeat(fenceWidthFor(text))
   return `${fence}${info}\n${text}\n${fence}`
@@ -93,9 +95,9 @@ export function serializeCodeBlock(node) {
 const CODE_BLOCK_ATTRIBUTES = ['title', 'filename', 'highlight']
 
 /**
- * A code block's title, file name and lines to highlight as an attribute block,
- * or '' when it has none. An info string is one line, so a line break in a
- * value is written as a space.
+ * A code block's title, file name and lines to highlight as `name="value"`
+ * pairs, or '' when it has none. An info string is one line, so a line break in
+ * a value is written as a space.
  */
 function codeBlockAttributes(attrs) {
   const parts = []
@@ -104,7 +106,7 @@ function codeBlockAttributes(attrs) {
     if (value === null || value === undefined || value === '') continue
     parts.push(`${key}=${quoted(String(value).replace(/\s*[\r\n]+\s*/g, ' '))}`)
   }
-  return parts.length ? `{${parts.join(' ')}}` : ''
+  return parts.join(' ')
 }
 
 /**
