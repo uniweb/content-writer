@@ -109,13 +109,29 @@ function titlePartOf(title) {
 }
 
 /**
+ * An address (a link's href, a picture's src, with its `button:` or `icon:` prefix) as content-reader
+ * reads it back: as it is, where the reader's bare form takes it, else in CommonMark's angle brackets,
+ * with `<`, `>` and `\` escaped. The bare form takes no space, quote or `<`, and parentheses only one
+ * balanced level deep, so a file named as people name files, `education logo hat.jpg`, is written
+ * `<…>`. ⛔ Until 2026-12-09 every address was written bare: one holding a space read back as the
+ * text of its markdown, the picture or link gone, and one holding a quote lost its `{…}` attributes.
+ */
+const BARE_DESTINATION = /^(?!<)(?:[^()"'\s]|\([^()\s]*\))+$/
+
+function destinationOf(address) {
+  const text = String(address ?? '')
+  if (text === '' || BARE_DESTINATION.test(text)) return text
+  return `<${text.replace(/[\\<>]/g, '\\$&')}>`
+}
+
+/**
  * Serialize a link mark's suffix: (href "title"){attrs}
  */
 function serializeLinkSuffix(mark) {
   const { href, title, ...rest } = mark.attrs || {}
   const titlePart = titlePartOf(title)
   const attrStr = serializeAttributes(rest, ['href', 'title'])
-  return `(${href}${titlePart})${attrStr}`
+  return `(${destinationOf(href)}${titlePart})${attrStr}`
 }
 
 /**
@@ -131,7 +147,7 @@ function serializeButtonSuffix(mark) {
   }
   Object.assign(extraAttrs, rest)
   const attrStr = serializeAttributes(extraAttrs, ['href', 'title'])
-  return `(button:${href}${titlePart})${attrStr}`
+  return `(${destinationOf(`button:${href}`)}${titlePart})${attrStr}`
 }
 
 /**
@@ -242,7 +258,7 @@ function serializeInlineImage(node) {
     const attrStr = serializeAttributes(rest, ['role'])
     const altPart = alt || ''
     const captionPart = titlePartOf(caption)
-    return `![${altPart}](icon:${src}${captionPart})${attrStr}`
+    return `![${altPart}](${destinationOf(`icon:${src}`)}${captionPart})${attrStr}`
   }
 
   // Regular image (shouldn't normally appear inline, but handle it)
@@ -282,7 +298,7 @@ export function serializeBlockImage(node) {
   const altPart = alt || ''
   const captionPart = titlePartOf(caption)
   const attrStr = serializeAttributes(attrsToSerialize)
-  return `![${altPart}](${srcPart}${captionPart})${attrStr}`
+  return `![${altPart}](${destinationOf(srcPart)}${captionPart})${attrStr}`
 }
 
 /**
@@ -293,6 +309,13 @@ export function serializeBlockImage(node) {
  */
 export function serializeInlineContent(content, { lineBreak = '\\\n' } = {}) {
   if (!content || content.length === 0) return ''
+
+  // A line break with nothing after it in its block has no spelling here: `\` at the end of a
+  // paragraph reads back as a backslash, and trailing spaces are stripped. It draws nothing there
+  // either, so it is left out, with the spaces after it. (`<br/>`, a heading's or a table cell's
+  // spelling, reads back wherever it is.)
+  if (lineBreak === '\\\n') content = withoutTrailingBreaks(content)
+  if (content.length === 0) return ''
 
   // No silent drops: flag any mark we can't represent before serializing.
   reportUnknownMarks(content)
@@ -413,13 +436,56 @@ function serializeRuns(nodes, context) {
       j++
     }
 
-    // A code span is literal: what it wraps is written as the characters it is.
-    const inner = serializeRuns(group, outer.type === 'code' ? { ...context, literal: true } : context)
-    out.push(applyMark(inner, outer))
+    if (DELIMITED.has(outer.type)) {
+      const { lead, inside, trail } = edgesOf(group)
+      const inner = serializeRuns(inside, context)
+      out.push(lead + (inner ? applyMark(inner, outer) : '') + trail)
+    } else {
+      // A code span is literal: what it wraps is written as the characters it is.
+      const inner = serializeRuns(group, outer.type === 'code' ? { ...context, literal: true } : context)
+      out.push(applyMark(inner, outer))
+    }
     i = j
   }
 
   return out.join('')
+}
+
+/**
+ * The marks written with delimiters. CommonMark reads `**` (or `*`, `~~`) as opening only before a
+ * character that isn't a space, and as closing only after one, so a bold run that ends in a space,
+ * as an editor's selection often does, came back as `**Research Topics **`, the asterisks themselves
+ * on the page. Its edge spaces are written outside it: `**Research Topics** `.
+ */
+const DELIMITED = new Set(['bold', 'italic', 'strike'])
+
+/**
+ * A run's spaces at either edge, as plain text, and the run between them. A code span keeps its own
+ * spaces: they are its text, and the delimiter beside its backtick reads either way.
+ */
+function edgesOf(group) {
+  const inside = [...group]
+  let lead = ''
+  let trail = ''
+  const spaced = (node) => node?.type === 'text' && !(node.marks || []).some((m) => m.type === 'code')
+  while (spaced(inside[0])) {
+    const space = /^\s+/.exec(inside[0].text)?.[0]
+    if (!space) break
+    lead += space
+    const rest = inside[0].text.slice(space.length)
+    if (rest) inside[0] = { ...inside[0], text: rest }
+    else inside.shift()
+  }
+  while (spaced(inside[inside.length - 1])) {
+    const last = inside[inside.length - 1]
+    const space = /\s+$/.exec(last.text)?.[0]
+    if (!space) break
+    trail = space + trail
+    const rest = last.text.slice(0, -space.length)
+    if (rest) inside[inside.length - 1] = { ...last, text: rest }
+    else inside.pop()
+  }
+  return { lead, inside, trail }
 }
 
 /**
@@ -547,4 +613,17 @@ function serializeCodeSpan(text) {
 function serializeTextWithMarks(text, marks) {
   if (!marks || marks.length === 0) return text
   return marks.reduce((inner, mark) => applyMark(inner, mark), text)
+}
+
+/** Inline content without the line breaks, and the spaces after them, that end it. */
+function withoutTrailingBreaks(content) {
+  let end = content.length
+  let cut = end
+  while (end > 0) {
+    const node = content[end - 1]
+    if (node.type === 'text' && !(node.marks || []).length && !node.text.trim()) end--
+    else if (node.type === 'hardBreak') cut = --end
+    else break
+  }
+  return content.slice(0, cut)
 }

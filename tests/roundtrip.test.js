@@ -523,3 +523,69 @@ describe('Round-trip: GitHub alerts', () => {
     expect(pass2).toBe(pass1)
   })
 })
+
+// What an editor holds that no Markdown reads into: a bold run ending in a space (a selection often
+// does), an address with a space in it (a file named as people name files), a line break that ends
+// a paragraph. Each was written so that it read back as other text: `**Research Topics **` with its
+// asterisks, a picture as the text of its markdown, a lone backslash (2026-12-09).
+describe('Round-trip: what an editor writes', () => {
+  const t = (text, marks) => ({ type: 'text', text, ...(marks && { marks }) })
+  const bold = [{ type: 'bold' }]
+  const read = (content) => markdownToProseMirror(proseMirrorToMarkdown({ type: 'doc', content })).content
+
+  test('a bold run that ends in a space reads back bold, the space after it', () => {
+    expect(read([{ type: 'paragraph', content: [t('Research Topics ', bold), t('and more')] }])).toEqual([
+      { type: 'paragraph', content: [t('Research Topics', bold), t(' and more')] },
+    ])
+  })
+
+  test('a bold run that starts with a space reads back bold, the space before it', () => {
+    expect(read([{ type: 'paragraph', content: [t('Intro'), t(' The withdrawal', bold), t(' of')] }])).toEqual([
+      { type: 'paragraph', content: [t('Intro '), t('The withdrawal', bold), t(' of')] },
+    ])
+  })
+
+  test('an italic run inside a bold one keeps both, each edge space outside its own mark', () => {
+    const both = [{ type: 'italic' }, { type: 'bold' }]
+    expect(read([{ type: 'paragraph', content: [t('Hello ', both), t('world ', bold), t('end')] }])).toEqual([
+      { type: 'paragraph', content: [t('Hello', both), t(' world', bold), t(' end')] },
+    ])
+  })
+
+  test('a run that holds only spaces is written as the spaces', () => {
+    expect(read([{ type: 'paragraph', content: [t('a'), t('  ', bold), t('b')] }])).toEqual([
+      { type: 'paragraph', content: [t('a  b')] },
+    ])
+  })
+
+  test('a picture whose address holds a space or a quote keeps it, with its caption and role', () => {
+    expect(read([{ type: 'image', attrs: { src: '/media/education logo hat.jpg', role: 'image', caption: 'Cap' } }])).toEqual([
+      { type: 'image', attrs: { src: '/media/education logo hat.jpg', caption: 'Cap', alt: null, role: 'image' } },
+    ])
+    expect(read([{ type: 'image', attrs: { src: "/media/O'Brien.jpg", role: 'banner' } }])).toEqual([
+      { type: 'image', attrs: { src: "/media/O'Brien.jpg", caption: null, alt: null, role: 'banner' } },
+    ])
+  })
+
+  test('a link or a button whose address holds a space keeps it', () => {
+    const link = { type: 'link', attrs: { href: '/files/Lesson Plans.zip', title: null } }
+    expect(read([{ type: 'paragraph', content: [t('Plan', [link])] }])).toEqual([{ type: 'paragraph', content: [t('Plan', [link])] }])
+    const [button] = read([{ type: 'paragraph', content: [t('Go', [{ type: 'button', attrs: { href: '/a b' } }])] }])[0].content
+    expect(button.marks[0]).toMatchObject({ type: 'button', attrs: { href: '/a b' } })
+  })
+
+  test('a line break that ends a paragraph is left out, and one that starts it is kept', () => {
+    expect(read([{ type: 'paragraph', content: [t('Line'), { type: 'hardBreak' }, t(' ')] }])).toEqual([
+      { type: 'paragraph', content: [t('Line')] },
+    ])
+    expect(read([{ type: 'paragraph', content: [{ type: 'hardBreak' }, t('After')] }])).toEqual([
+      { type: 'paragraph', content: [{ type: 'hardBreak' }, t('After')] },
+    ])
+  })
+
+  test('a paragraph holding only a line break is left out', () => {
+    expect(read([{ type: 'paragraph', content: [t('Before')] }, { type: 'paragraph', content: [{ type: 'hardBreak' }] }])).toEqual([
+      { type: 'paragraph', content: [t('Before')] },
+    ])
+  })
+})
