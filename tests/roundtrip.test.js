@@ -765,3 +765,26 @@ describe('Round-trip: marks side by side, as an editor keeps them', () => {
     expect(read(md)).toEqual(characters([t('x'), t('a', 'italic'), t('.'), t('b', 'bold')]))
   })
 })
+
+// A node's marks are a set: ProseMirror lists them in its schema's order, which needn't be how the
+// marks nest. ⛔ Until 2026-12-09 a link was written outside an italic only where the node listed it
+// last, so a linked title with a word in italics came out as three links side by side.
+describe('Round-trip: a link and the marks inside or around it, listed in any order', () => {
+  const link = { type: 'link', attrs: { href: 'https://example.org/paper.pdf' } }
+  const t = (text, ...marks) => ({ type: 'text', text, ...(marks.length && { marks: marks.map((m) => (typeof m === 'string' ? { type: m } : m)) }) })
+  const write = (content) => proseMirrorToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] }).trim()
+  const characters = (nodes) =>
+    nodes.flatMap((n) => [...(n.text || '')].map((ch) => `${ch}:${(n.marks || []).map((m) => m.type).sort().join('+')}`))
+  const read = (md) => characters(markdownToProseMirror(md).content[0].content)
+
+  test.each([
+    ['an italic word in a linked title, the link listed first', [t('A study of snakes (', link), t('Thamnophis', link, 'italic'), t(')', link)], '[A study of snakes (*Thamnophis*)](https://example.org/paper.pdf)'],
+    ['an italic word in a linked title, the link listed last', [t('A study of snakes (', link), t('Thamnophis', 'italic', link), t(')', link)], '[A study of snakes (*Thamnophis*)](https://example.org/paper.pdf)'],
+    ['a link in an italic sentence, the italic listed first', [t('see ', 'italic'), t('the paper', 'italic', link), t(' today', 'italic')], '*see [the paper](https://example.org/paper.pdf) today*'],
+    ['a link in an italic sentence, the italic listed last', [t('see ', 'italic'), t('the paper', link, 'italic'), t(' today', 'italic')], '*see [the paper](https://example.org/paper.pdf) today*'],
+    ['a link in a bold sentence', [t('Read ', 'bold'), t('this', 'bold', link), t('.', 'bold')], '**Read [this](https://example.org/paper.pdf).**'],
+  ])('%s is one link', (_, content, md) => {
+    expect(write(content)).toBe(md)
+    expect(read(md)).toEqual(characters(content))
+  })
+})

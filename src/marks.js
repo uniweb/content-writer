@@ -744,14 +744,32 @@ function runOf(nodes, i, mark) {
 
 /**
  * Where `mark` is in a node's marks if it can be written outside the others: it is the outermost, or
- * only bold, italic and strikethrough are outside it. -1 otherwise.
+ * every mark listed outside it nests either way with it. -1 otherwise.
+ *
+ * ⛔ Until 2026-12-09 a link could be written only where it was listed outermost, so a document that
+ * lists a node's marks as a set, in its schema's order (the app's editor, a converter), wrote a
+ * linked title with an italic word in it (`[link]`, `[link, italic]`, `[link]`) as three links:
+ * `[a (](u)*[b](u)*[)](u)`.
  */
 function outsideAt(node, mark) {
   const marks = node.marks || []
   const at = marks.findIndex((m) => marksEqual(m, mark))
   if (at === -1) return -1
   if (at === marks.length - 1) return at
-  return DELIMITED.has(mark.type) && marks.slice(at + 1).every((m) => DELIMITED.has(m.type)) ? at : -1
+  return marks.slice(at + 1).every((m) => nestsEitherWay(mark, m)) ? at : -1
+}
+
+/** The marks written as a bracket around their text: `[a](u)`, a button the same way. */
+const BRACKETED = new Set(['link', 'button'])
+
+/**
+ * Two marks markdown writes nested either way, and reads back as the same marks: bold, italic and
+ * strikethrough among themselves (`**a *b***`, `*a **b***`), and around or inside a link or a button
+ * (`*[a](u)*`, `[*a*](u)`). A link inside a link is no link.
+ */
+function nestsEitherWay(a, b) {
+  const nests = (m) => DELIMITED.has(m.type) || BRACKETED.has(m.type)
+  return nests(a) && nests(b) && !(BRACKETED.has(a.type) && BRACKETED.has(b.type))
 }
 
 function withoutMarkAt(node, at) {
