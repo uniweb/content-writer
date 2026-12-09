@@ -100,11 +100,20 @@ function isBareAutolink(mark, inner) {
 }
 
 /**
+ * A link's title or a picture's caption, written in double quotes after its address, with a space
+ * before it. Its `"` and `\` are escaped, as CommonMark reads a title, so it comes back as it was
+ * whatever it holds: a caption with an apostrophe or a quotation, a path with a backslash.
+ */
+function titlePartOf(title) {
+  return title ? ` "${String(title).replace(/[\\"]/g, '\\$&')}"` : ''
+}
+
+/**
  * Serialize a link mark's suffix: (href "title"){attrs}
  */
 function serializeLinkSuffix(mark) {
   const { href, title, ...rest } = mark.attrs || {}
-  const titlePart = title ? ` "${title}"` : ''
+  const titlePart = titlePartOf(title)
   const attrStr = serializeAttributes(rest, ['href', 'title'])
   return `(${href}${titlePart})${attrStr}`
 }
@@ -114,7 +123,7 @@ function serializeLinkSuffix(mark) {
  */
 function serializeButtonSuffix(mark) {
   const { href, title, variant, ...rest } = mark.attrs || {}
-  const titlePart = title ? ` "${title}"` : ''
+  const titlePart = titlePartOf(title)
   // Build attrs with variant first for consistent ordering
   const extraAttrs = {}
   if (variant && variant !== 'primary') {
@@ -232,7 +241,7 @@ function serializeInlineImage(node) {
   if (role === 'icon' && src) {
     const attrStr = serializeAttributes(rest, ['role'])
     const altPart = alt || ''
-    const captionPart = caption ? ` "${caption}"` : ''
+    const captionPart = titlePartOf(caption)
     return `![${altPart}](icon:${src}${captionPart})${attrStr}`
   }
 
@@ -271,7 +280,7 @@ export function serializeBlockImage(node) {
   Object.assign(attrsToSerialize, rest)
 
   const altPart = alt || ''
-  const captionPart = caption ? ` "${caption}"` : ''
+  const captionPart = titlePartOf(caption)
   const attrStr = serializeAttributes(attrsToSerialize)
   return `![${altPart}](${srcPart}${captionPart})${attrStr}`
 }

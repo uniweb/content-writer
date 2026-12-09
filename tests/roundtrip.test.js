@@ -58,6 +58,11 @@ describe('Round-trip: Links', () => {
   )
 
   testRoundTrip(
+    String.raw`[The plate](/plate.svg "The observatory's \"regulator\""){download}`,
+    'link with quotes in its title, and an attribute'
+  )
+
+  testRoundTrip(
     '[Link](https://example.com)',
     'link without title'
   )
@@ -122,6 +127,23 @@ describe('Round-trip: Images', () => {
   testRoundTrip(
     '![Photo](./photo.jpg "A beautiful photo"){width=800 height=600 loading=lazy}',
     'image with caption and attributes'
+  )
+
+  // A caption holding either quote, or a backslash, comes back as it was: the writer escapes its
+  // `"` and `\`, and the reader takes a title in any of CommonMark's spellings.
+  testRoundTrip(
+    `![Plate](./plate.svg "The observatory's clock"){author="Drawn for the book"}`,
+    'caption with an apostrophe, and a credit'
+  )
+
+  testRoundTrip(
+    `![Plate](./plate.svg 'The "regulator", 1874'){author="Drawn for the book"}`,
+    'caption with double quotes'
+  )
+
+  testRoundTrip(
+    String.raw`![Plate](./plate.svg "C:\plates\one \"two\"")`,
+    'caption with backslashes'
   )
 
   testRoundTrip(
