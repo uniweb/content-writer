@@ -589,3 +589,179 @@ describe('Round-trip: what an editor writes', () => {
     ])
   })
 })
+
+// A text holds the characters a reader sees, and one from the app's editor may hold any: nothing about
+// it came from markdown. Each case below is a shape such text took in real sites, where the writer's
+// markdown read back as something else until 2026-12-09: a list, code, a link, asterisks on the page.
+describe('Round-trip: a text holds any characters', () => {
+  const t = (text, ...marks) => ({ type: 'text', text, ...(marks.length && { marks }) })
+  const bold = { type: 'bold' }
+  const italic = { type: 'italic' }
+  const link = (href) => ({ type: 'link', attrs: { href, title: null } })
+  const write = (content, type = 'paragraph') =>
+    proseMirrorToMarkdown({ type: 'doc', content: [{ type, ...(type === 'heading' && { attrs: { level: 2 } }), content }] }).trim()
+  // The reader splits a text where an escape stands, which says nothing about the text: merge them.
+  const merged = (nodes) =>
+    nodes.reduce((out, n) => {
+      const last = out[out.length - 1]
+      if (n.type === 'text' && last?.type === 'text' && JSON.stringify(last.marks || []) === JSON.stringify(n.marks || []))
+        out[out.length - 1] = { ...last, text: last.text + n.text }
+      else out.push(n)
+      return out
+    }, [])
+  const read = (md) => {
+    const blocks = markdownToProseMirror(md).content
+    expect(blocks).toHaveLength(1)
+    return merged(blocks[0].content)
+  }
+
+  test.each([
+    ['3. Should the two be kept apart?'],
+    ['3) a second point'],
+    ['- one, two and three'],
+    ['+ one more'],
+    ['* starred'],
+    ['# not a heading'],
+    ['#> not a label'],
+    ['> not a quote'],
+    ['---'],
+    ['______________'],
+    ['* * *'],
+    ['$$ not math'],
+    ['[1]: not a definition'],
+  ])('a paragraph that begins %j is that text', (text) => {
+    const md = write([t(text)])
+    expect(markdownToProseMirror(md).content[0].type).toBe('paragraph')
+    expect(read(md)).toEqual([t(text)])
+  })
+
+  test('the line after a line break is text too', () => {
+    const content = [t('Main Building'), { type: 'hardBreak' }, t('- Room 120'), { type: 'hardBreak' }, t('2. floor')]
+    expect(read(write(content))).toEqual(content)
+  })
+
+  test('a line break inside a text stays one, and what follows it is text', () => {
+    const md = write([t('Field notes\n-\tKept by hand\n===')])
+    expect(md.split('\n')).toHaveLength(3)
+    expect(read(md)).toEqual([t('Field notes -\tKept by hand ===')])
+  })
+
+  test('a paragraph that opens with a tab or an indented line is not code', () => {
+    expect(read(write([t('\tIn the first course, I circled')]))).toEqual([t('In the first course, I circled')])
+    expect(read(write([t('\n    For this unit, I have taken over')]))).toEqual([t('For this unit, I have taken over')])
+  })
+
+  test('an email or an address in plain text is not a link', () => {
+    for (const text of ['office@example.org', 'See https://example.com/a and www.example.org/b'])
+      expect(read(write([t(text)]))).toEqual([t(text)])
+    expect(read(write([t('Write to A.Name@lab-example.org')], 'heading'))).toEqual([t('Write to A.Name@lab-example.org')])
+  })
+
+  test('an address as a link\'s label is written as it is', () => {
+    const content = [t('www.example.org', link('https://www.example.org'))]
+    expect(write(content)).toBe('[www.example.org](https://www.example.org)')
+    expect(read(write(content))).toEqual(content)
+  })
+
+  test('a literal markup character beside a mark reads back as itself', () => {
+    // `***\*Access…***`: which of the two marks is outermost is the reader's to say.
+    const [node] = read(write([t('*Access is limited to members.', italic, bold)]))
+    expect(node.text).toBe('*Access is limited to members.')
+    expect(node.marks.map((m) => m.type).sort()).toEqual(['bold', 'italic'])
+  })
+
+  test.each([
+    ['a `literal` span'],
+    ['the $x$ variable'],
+    ['[a](b) as typed'],
+    ['C:\\_drafts\\*'],
+    ['note~ and ~5 years'],
+    ['_underscored_ words'],
+  ])('%j reads back as the text', (text) => {
+    expect(read(write([t(text)]))).toEqual([t(text)])
+  })
+
+  test('prose keeps its characters unescaped where the reader reads no markup', () => {
+    expect(write([t('2 * 3 = 6, snake_case, [sic], $5 and $10, a < b > c')])).toBe(
+      '2 * 3 = 6, snake_case, [sic], $5 and $10, a < b > c',
+    )
+  })
+
+  test('a heading keeps its text on one line and its closing `#`', () => {
+    expect(read(write([t('\n'), t('Jane Doe', link('/b'), bold)], 'heading'))).toEqual([t('Jane Doe', link('/b'), bold)])
+    expect(read(write([t('Item #')], 'heading'))).toEqual([t('Item #')])
+  })
+
+  test('a `<` before a bold word and a `>` after it leave the bold', () => {
+    const content = [t('click the <'), t('Save', bold), t('> button')]
+    expect(read(write(content))).toEqual(content)
+  })
+
+  test('a bold sentence with an italic word is one bold run', () => {
+    const content = [t('un', bold), t('believ', bold, italic), t('able', bold)]
+    expect(write(content)).toBe('**un*believ*able**')
+    expect(read(write(content))).toEqual([t('un', bold), t('believ', italic, bold), t('able', bold)])
+  })
+
+  test('punctuation that would keep bold from closing is written outside it', () => {
+    // `**A. Speaker, “**Power` is no bold at all: a closing `**` after punctuation needs a space or
+    // punctuation after it. The quote mark loses the bold, the one thing markdown can't say there.
+    const md = write([t('Talk | '), t('A. Speaker, “', bold), t('Power Devices Today”')])
+    expect(md).toBe('Talk | **A. Speaker,** “Power Devices Today”')
+    expect(read(md)).toEqual([t('Talk | '), t('A. Speaker,', bold), t(' “Power Devices Today”')])
+  })
+
+  test('emphasis on exactly a link goes inside its label when a side has no space', () => {
+    const content = [t('contact ', bold), t('Jane Doe', link('/p'), bold, italic), t('. Others', bold)]
+    expect(write(content)).toBe('**contact [*Jane Doe*](/p). Others**')
+    expect(read(write(content))).toEqual([t('contact ', bold), t('Jane Doe', italic, link('/p'), bold), t('. Others', bold)])
+    // With a space on both sides it is written as the author wrote it.
+    expect(write([t('See '), t('the docs', link('/d'), italic), t(' now')])).toBe('See *[the docs](/d)* now')
+  })
+
+  test('a caption of several paragraphs stays one picture', () => {
+    const caption = 'A river at dawn\n\nOil on canvas, 1850\n\nGift of the artist & R&amp;D'
+    const back = markdownToProseMirror(proseMirrorToMarkdown({ type: 'doc', content: [{ type: 'image', attrs: { src: '/k.jpg', caption, role: 'image' } }] }))
+    expect(back.content).toEqual([{ type: 'image', attrs: { src: '/k.jpg', caption, alt: null, role: 'image' } }])
+  })
+
+  test('a line break in an address is dropped, as a browser drops it', () => {
+    expect(read(write([t('Tel', link('tel:555-0100\n'))]))).toEqual([t('Tel', link('tel:555-0100'))])
+  })
+})
+
+// An editor keeps bold and italic as marks on each piece of text, never as delimiters, so the pieces
+// it holds side by side can touch where no file would have written them that way.
+describe('Round-trip: marks side by side, as an editor keeps them', () => {
+  const t = (text, ...marks) => ({ type: 'text', text, ...(marks.length && { marks: marks.map((type) => ({ type })) }) })
+  const write = (content) => proseMirrorToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] }).trim()
+  // What each character reads back as: its text and its marks, in any order.
+  const characters = (nodes) =>
+    nodes.flatMap((n) => [...(n.text || '')].map((ch) => `${ch}:${(n.marks || []).map((m) => m.type).sort().join('+')}`))
+  const read = (md) => characters(markdownToProseMirror(md).content[0].content)
+
+  test.each([
+    ['bold, then italic after punctuation', [t('Note:', 'bold'), t('see', 'italic')], '**Note:**_see_'],
+    ['italic after punctuation, then bold', [t('a.', 'italic'), t('b', 'bold')], '_a._**b**'],
+    ['bold ending in a quote mark, then italic', [t('A. Speaker, “', 'bold'), t('Power', 'italic')], '**A. Speaker, “**_Power_'],
+    ['italic between two bolds, after punctuation', [t('a.', 'bold'), t('b', 'italic'), t('c', 'bold')], '**a.**_b_**c**'],
+    ['bold over a and b, italic over b and c', [t('a', 'bold'), t('b', 'bold', 'italic'), t('c', 'italic')], '**a*b***_c_'],
+  ])('%s reads back as written', (_, content, md) => {
+    expect(write(content)).toBe(md)
+    expect(read(md)).toEqual(characters(content))
+  })
+
+  test('between two letters the asterisks are left as they are', () => {
+    expect(write([t('a', 'bold'), t('b', 'italic')])).toBe('**a***b*')
+    expect(write([t('un', 'bold'), t('believ', 'italic'), t('able')])).toBe('**un***believ*able')
+    expect(write([t('a', 'bold'), t('b', 'italic'), t('c', 'bold')])).toBe('**a***b***c**')
+    expect(read('**a***b***c**')).toEqual(characters([t('a', 'bold'), t('b', 'italic'), t('c', 'bold')]))
+  })
+
+  test('where a letter stands outside the italic, its punctuation goes outside it', () => {
+    // `_` can't open after a letter, so the italic keeps its asterisks and the period leaves it.
+    const md = write([t('x'), t('a.', 'italic'), t('b', 'bold')])
+    expect(md).toBe('x*a*.**b**')
+    expect(read(md)).toEqual(characters([t('x'), t('a', 'italic'), t('.'), t('b', 'bold')]))
+  })
+})

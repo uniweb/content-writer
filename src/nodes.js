@@ -21,7 +21,8 @@ export { serializeInsetRef }
 export function serializeHeading(node) {
   const prefix = '#'.repeat(node.attrs?.level || 1)
   // A heading is one line: a hard break inside it is written `<br/>`.
-  const text = serializeInlineContent(node.content, { lineBreak: '<br/>' })
+  // A `#` run at the end, after a space, would be read as the heading's closing sequence and dropped.
+  const text = serializeInlineContent(node.content, { lineBreak: '<br/>' }).replace(/(^|[ \t])(#+[ \t]*)$/, '$1\\$2')
   // `{#id}` — the cross-reference label the reader takes from a heading's end
   // (content-reader's `extractTrailingHeadingAttrs`). ⛔ Until 2026-10-15 it was
   // left out, so a pull wrote `## Method {#sec-method}` back as `## Method` and
@@ -50,7 +51,44 @@ function writableId(id) {
  * @returns {string} Markdown paragraph text
  */
 export function serializeParagraph(node) {
-  return serializeInlineContent(node.content)
+  return escapeLineStarts(serializeInlineContent(node.content))
+}
+
+/**
+ * A paragraph's lines as the reader reads them back: as a paragraph's text.
+ *
+ * What a text holds may begin as the markdown of another block would: `3. Should…` an ordered list,
+ * `- one…` a bullet, `#`, `>`, a rule, a row of `=` under the line before, `$$` math, `[1]: …` a link
+ * reference definition, which the reader drops (a footnote's `[^1]: …` it keeps as text). Its first
+ * character is escaped where it would, at the start of the paragraph and of each line after a line
+ * break, whose leading spaces the reader strips anyway. ⛔ Until 2026-12-09 a paragraph was written as
+ * it was, and a text typed in the app, `3. Should the two be kept apart?`, read back as a list.
+ *
+ * @param {string} text - a paragraph's inline markdown, lines joined by `\\` line breaks
+ * @returns {string}
+ */
+function escapeLineStarts(text) {
+  return String(text)
+    .split('\n')
+    .map((line, i) => {
+      const own = i === 0 ? line : line.replace(/^[ \t]+/, '')
+      // A line before a line break ends with its `\\`, which no block reads.
+      const bare = own.replace(/\\$/, '')
+      const listed = /^(\d{1,9})([.)])(?=[ \t]|$)/.exec(bare)
+      if (listed) return `${listed[1]}\\${own.slice(listed[1].length)}`
+      if (
+        /^[#>]/.test(bare) ||
+        /^[-+*](?:[ \t]|$)/.test(bare) ||
+        /^([-*_])(?:[ \t]*\1){2,}[ \t]*(?:\{[^}]*\}[ \t]*)?$/.test(bare) ||
+        /^(?:=+|-+)[ \t]*$/.test(bare) ||
+        /^\$\$/.test(bare) ||
+        /^\[(?!\^)(?:[^\]\\]|\\.)+\]:/.test(bare)
+      ) {
+        return `\\${own}`
+      }
+      return own
+    })
+    .join('\n')
 }
 
 /**
@@ -392,7 +430,7 @@ function serializeListItem(node, bullet, loose = false) {
     // off the end of this loop and be dropped without a trace.
     const text =
       child.type === 'paragraph'
-        ? serializeInlineContent(child.content)
+        ? serializeParagraph(child)
         : await_serializer().serializeNode(child) || ''
 
     parts.push(indentBlock(text, i === 0 ? bullet : pad, pad))
