@@ -1,4 +1,5 @@
 import { serializeFrontmatter } from '../src/frontmatter.js'
+import { serializeSection } from '../src/index.js'
 
 describe('Frontmatter Serialization', () => {
   test('returns empty string for null/undefined/empty', () => {
@@ -65,5 +66,23 @@ describe('Frontmatter Serialization', () => {
     expect(result).toContain('tags:')
     expect(result).toContain('- featured')
     expect(result).toContain('- news')
+  })
+})
+
+describe('serializeSection — a body that opens with a divider', () => {
+  const words = (text) => ({ type: 'paragraph', content: [{ type: 'text', text }] })
+  const cards = { type: 'doc', content: [{ type: 'divider', attrs: {} }, words('One'), { type: 'divider', attrs: {} }, words('Two')] }
+
+  // ⛔ A `---` at the top of a file opens its frontmatter, so the first card was read as settings (2026-12-19).
+  test('with no settings, an empty block above it says the `---` is a divider', () => {
+    expect(serializeSection({}, cards)).toBe('---\n---\n\n---\n\nOne\n\n---\n\nTwo\n')
+  })
+
+  test('with settings, they are the block', () => {
+    expect(serializeSection({ type: 'Cards' }, cards)).toBe('---\ntype: Cards\n---\n\n---\n\nOne\n\n---\n\nTwo\n')
+  })
+
+  test('any other body starts the file', () => {
+    expect(serializeSection({}, { type: 'doc', content: [words('One')] })).toBe('One\n')
   })
 })

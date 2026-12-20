@@ -17,6 +17,9 @@ import { serializeFrontmatter } from './frontmatter.js'
 /**
  * Serialize a complete section file (frontmatter + body).
  *
+ * A `---` at the top of a file opens its frontmatter, so a body that begins with a divider and has no
+ * frontmatter above it gets an empty block, which says the divider is one.
+ *
  * @param {Object} params - Frontmatter parameters (type, alignment, etc.)
  * @param {Object} doc - ProseMirror document JSON
  * @returns {string} Complete markdown file content
@@ -32,7 +35,7 @@ export function serializeSection(params, doc) {
     return `${frontmatter}\n`
   }
   if (body) {
-    return `${body}\n`
+    return /^---[ \t]*\n/.test(body) ? `---\n---\n\n${body}\n` : `${body}\n`
   }
   return ''
 }
